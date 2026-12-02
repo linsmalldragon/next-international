@@ -17,6 +17,36 @@ type I18nProviderWrapperProps = {
 };
 
 export const localesCache = new Map<string, Record<string, unknown>>();
+const localePromisesCache = new WeakMap<ImportedLocales, Map<string, Promise<Record<string, unknown>>>>();
+
+export function getLocalePromise(
+  locales: ImportedLocales,
+  locale: string,
+  importFnLocale: () => Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown>> {
+  let promises = localePromisesCache.get(locales);
+  if (!promises) {
+    promises = new Map();
+    localePromisesCache.set(locales, promises);
+  }
+
+  let promise = promises.get(locale);
+  if (!promise) {
+    promise = importFnLocale().then(
+      module => {
+        localesCache.set(locale, module.default as Record<string, unknown>);
+        return module;
+      },
+      err => {
+        promises?.delete(locale);
+        throw err;
+      },
+    );
+    promises.set(locale, promise);
+  }
+
+  return promise;
+}
 
 export function createI18nProviderClient<Locale extends BaseLocale>(
   I18nClientContext: Context<LocaleContext<Locale> | null>,
@@ -24,11 +54,7 @@ export function createI18nProviderClient<Locale extends BaseLocale>(
   fallbackLocale?: Record<string, unknown>,
 ) {
   function I18nProvider({ locale, importLocale, children }: I18nProviderProps) {
-    const clientLocale = (localesCache.get(locale) ?? use(importLocale).default) as Record<string, unknown>;
-
-    if (!localesCache.has(locale)) {
-      localesCache.set(locale, clientLocale);
-    }
+    const clientLocale = use(importLocale).default as Record<string, unknown>;
 
     const value = useMemo(
       () => ({
@@ -52,7 +78,7 @@ export function createI18nProviderClient<Locale extends BaseLocale>(
 
     return (
       <Suspense fallback={fallback}>
-        <I18nProvider locale={locale} importLocale={importFnLocale()}>
+        <I18nProvider locale={locale} importLocale={getLocalePromise(locales, locale, importFnLocale)}>
           {children}
         </I18nProvider>
       </Suspense>
